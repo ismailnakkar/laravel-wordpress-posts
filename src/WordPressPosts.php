@@ -140,10 +140,18 @@ class WordPressPosts
                 }
             }
 
-            $pages ??= min((int)$response->header('X-WP-TotalPages'), self::MAX_PAGES);
+            $pages ??= min($this->totalPages($response), self::MAX_PAGES);
         } while (++$page <= $pages);
 
         return $ids;
+    }
+
+    /** WordPress sends it with every list; without it, all but the first page would go unread, silently. */
+    private function totalPages(Response $response): int
+    {
+        $pages = $response->header('X-WP-TotalPages');
+
+        return ctype_digit($pages) ? (int)$pages : throw $this->unexpected($response);
     }
 
     /**

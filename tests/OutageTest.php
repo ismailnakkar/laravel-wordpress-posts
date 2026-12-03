@@ -42,16 +42,17 @@ final class OutageTest extends TestCase
         $html = ['Content-Type' => 'text/html; charset=UTF-8'];
 
         return [
-            'a server error'              => ['Bad gateway', 502, []],
-            'the main app\'s HTML page'   => ['<!doctype html><title>Home</title>', 200, $html],
-            'the main app\'s JSON 404'    => [['message' => 'Not Found'], 404, []],
-            'a redirect, not followed'    => ['', 302, ['Location' => self::URL . '/wp-admin/install.php']],
-            'a Cloudflare challenge'      => ['<!doctype html><title>Just a moment...</title>', 403, $html],
-            'a plugin refusing anonymous' => [['code' => 'rest_not_logged_in', 'message' => 'Only logged in users.', 'data' => ['status' => 401]], 401, []],
-            'a JSON error at 200'         => [['code' => 'rest_no_route', 'message' => 'No route.'], 200, []],
-            'a list of something else'    => [[['slug' => 'hello-world']], 200, []],
-            'JSON sent as text'           => ['[]', 200, ['Content-Type' => 'text/plain']],
-            'an id list over a megabyte'  => ['[' . str_repeat(' ', 1_000_000) . ']', 200, ['Content-Type' => 'application/json']],
+            'a server error'                => ['Bad gateway', 502, []],
+            'the main app\'s HTML page'     => ['<!doctype html><title>Home</title>', 200, $html],
+            'the main app\'s JSON 404'      => [['message' => 'Not Found'], 404, []],
+            'a redirect, not followed'      => ['', 302, ['Location' => self::URL . '/wp-admin/install.php']],
+            'a Cloudflare challenge'        => ['<!doctype html><title>Just a moment...</title>', 403, $html],
+            'a plugin refusing anonymous'   => [['code' => 'rest_not_logged_in', 'message' => 'Only logged in users.', 'data' => ['status' => 401]], 401, []],
+            'a JSON error at 200'           => [['code' => 'rest_no_route', 'message' => 'No route.'], 200, []],
+            'a list of something else'      => [[['slug' => 'hello-world']], 200, []],
+            'JSON sent as text'             => ['[]', 200, ['Content-Type' => 'text/plain']],
+            'a list without its page count' => [[['id' => 1, 'content' => ['protected' => false]]], 200, []],
+            'an id list over a megabyte'    => ['[' . str_repeat(' ', 1_000_000) . ']', 200, ['Content-Type' => 'application/json']],
         ];
     }
 

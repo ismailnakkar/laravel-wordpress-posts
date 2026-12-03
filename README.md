@@ -110,7 +110,7 @@ to *Omit from published content* are left out. The package then reduces that HTM
 - The id list holds at most 1,000 posts, the oldest by id.
 - An empty id list is cached for 5 minutes only, so a new blog's first post shows soon.
 - Any answer but WordPress's posts JSON is a failure: a connection error or timeout, a status other
-  than `200`, a redirect, an id list over 1 MB, a body that is not `application/json` of the
+  than `200`, a redirect, an id list over 1 MB or without its `X-WP-TotalPages`, a body that is not `application/json` of the
   expected shape (a proxy's fallback page, a challenge, a plugin's refusal). It is reported to the
   exception handler and the blog is left alone for 5 minutes. A post that is gone since the id list was read is skipped and
   cached as gone, not a failure.
