@@ -1,53 +1,51 @@
 # Laravel WordPress Posts
 
-Draws a random published post from a WordPress database for a Laravel page, typically as filler
-beside the real content. It reads the database directly and read-only, caches what it reads, reduces
-the post to safe formatting HTML, and returns `null` instead of failing when the blog is down. A
-Blade component renders the post, or nothing.
+Draws a random published post from a WordPress blog for a Laravel page, typically as filler beside
+the real content. It reads the blog's REST API anonymously, caches what it reads, reduces the post
+to safe formatting HTML, and returns `null` instead of failing when the blog is down. A Blade
+component renders the post, or nothing.
 
 ## Install
 
-Needs PHP 8.4 with `ext-dom` and Laravel 12.1 or 13. The read timeout works only through mysqlnd;
-without it reads are unbounded.
+Needs PHP 8.4 with `ext-dom` and Laravel 12.1 or 13.
 
 ```bash
 composer require ismailnakkar/laravel-wordpress-posts
 php artisan vendor:publish --tag=wordpress-posts-config   # only to change a default
 ```
 
-Give the package a connection of its own in `config/database.php`: mysqlnd applies the read timeout
-only when a connection opens, so a shared one keeps the wrong timeout.
-
-```php
-'blog' => [
-    'driver'   => 'mysql',
-    'host'     => env('BLOG_DB_HOST'),
-    'database' => env('BLOG_DB_DATABASE'),
-    'username' => env('BLOG_DB_USERNAME'),
-    'password' => env('BLOG_DB_PASSWORD'),
-    'charset'  => 'utf8mb4',                    // WordPress's DB_CHARSET
-    'prefix'   => env('BLOG_DB_PREFIX', 'wp_'), // $table_prefix; wp_2_ for multisite site 2
-    'options'  => [PDO::ATTR_TIMEOUT => 3],     // a short connect timeout
-],
+```dotenv
+WORDPRESS_POSTS_URL=https://blog.example.com
 ```
 
-Name it `blog`, or set `WORDPRESS_POSTS_CONNECTION`. Its user needs only
-`GRANT SELECT ON <database>.<prefix>posts TO …;`
+The blog must answer anonymous GETs on `/?rest_route=/wp/v2/posts`, WordPress's REST route form that
+works under every permalink setting:
+
+- No security plugin or server rule blocks the REST API for visitors who are not logged in.
+- No Cloudflare challenge (Bot Fight Mode, Browser Integrity Check, a WAF rule) stops requests from
+  the app's servers. They send the User-Agent `laravel-wordpress-posts`.
+- The URL is the name the blog is served and certified under; on a host with several blogs, another
+  name can reach another blog.
+
+Check from an app server; the answer is `200` with `content-type: application/json`:
+
+```bash
+curl -sI 'https://blog.example.com/?rest_route=/wp/v2/posts&per_page=1&_fields=id'
+```
 
 ## Configuration
 
-| Key          | Default   | Purpose                             |
-|--------------|-----------|-------------------------------------|
-| `connection` | `blog`    | Connection to WordPress's database. |
-| `tags`       | see below | Elements kept from `post_content`.  |
+| Key    | Default   | Purpose                                                              |
+|--------|-----------|----------------------------------------------------------------------|
+| `url`  | blank     | `WORDPRESS_POSTS_URL`, the blog's public base URL. Blank: no blog.   |
+| `tags` | see below | Elements kept from the rendered post.                                |
 
 `tags` defaults to `p`, `h2`, `h3`, `strong`, `em`, `s`, `del`, `sup`, `sub`, `blockquote`, `ul`,
 `ol` and `li`. List formatting elements only: `div`, table parts, form controls and raw-text
 elements such as `textarea` can break the page around the post.
 
-`PDO::ATTR_TIMEOUT` bounds only the connect; the package reads under a 3-second
-`mysqlnd.net_read_timeout`. Laravel retries a lost connection, so one failed attempt can take about
-four times the larger of the two.
+Each request has a 2-second connect and 3-second total timeout, does not follow redirects and is
+not retried.
 
 ## Usage
 
@@ -80,21 +78,23 @@ public function __invoke(WordPressPosts $posts): View
 @endisset
 ```
 
-`random()` returns a `WordPressPosts\Post`, or `null` when nothing can be shown now: the connection
-has no `database` name (no blog: nothing is read, reported or shown from the cache); the blog has
-no published post; the drawn post (and one redraw) is gone, empty or too large; or the id list or
-that post is not cached while the database is failing or another request is reading it.
+`random()` returns a `WordPressPosts\Post`, or `null` when nothing can be shown now: `url` is blank
+(no blog: nothing is fetched, reported or shown from the cache); the blog has no published post; the
+drawn post (and one redraw) is gone, empty or too large; or the id list or that post is not cached
+while the blog is failing or another request is reading it.
 
-- `title` is plain text, decoded from WordPress's HTML (`Fish &amp; Chips`). Escape it.
-- `content` is safe to echo unescaped: only the configured `tags` and `br`, without attributes,
-  and bare newlines as `<br />`. Other elements are unwrapped to their text; `script`, `style`,
-  `template`, SVG and MathML are dropped whole.
-- Password-protected posts are never drawn. Blocks set to *Omit from published content* are left
-  out; a block hidden only on some screen sizes shows on all of them.
-- Shortcodes are not run. WordPress's media shortcode tags (`[caption]`, `[gallery]`, `[embed]`,
-  `[video]`, `[audio]`, `[playlist]`) are removed, keeping a caption's text and an embed's URL; any
-  other shortcode prints as written.
-- A post over 200 KB is never shown, and elements nested more than 64 deep are dropped.
+WordPress renders the post as on the blog: shortcodes and blocks run, embeds expand, and blocks set
+to *Omit from published content* are left out. The package then reduces that HTML:
+
+- `title` is plain text, decoded from WordPress's HTML (`Fish &#038; Chips`). Escape it.
+- `content` is safe to echo unescaped: only the configured `tags` and `br`, without attributes.
+  Other elements, such as images, figures, links and embeds, are unwrapped to their text; `script`,
+  `style`, `template`, SVG and MathML are dropped whole. A block hidden only on some screen sizes
+  shows on all of them.
+- Password-protected posts are never drawn.
+- A post whose rendered content is over 200 KB, or whose answer is over 1 MB, or has no text left,
+  is never shown, and elements nested more than 64 deep are dropped. The posts are fetched
+  uncompressed, so no answer inflates past what was received.
 
 ## Caching and outages
 
@@ -106,13 +106,17 @@ that post is not cached while the database is failing or another request is read
   Cache::forget('wordpress-posts:ids');         // the list it is drawn from
   ```
 
+  A caching proxy in front of the blog adds its own delay: every call sends one fixed URL.
+- The id list holds at most 1,000 posts, the oldest by id.
 - An empty id list is cached for 5 minutes only, so a new blog's first post shows soon.
-- Any failure (unreachable host, missing table or connection) is reported to the exception handler
-  and leaves the database alone for 5 minutes.
-- One request at a time reads the database; the others skip uncached posts instead of queueing on
-  a dead host. A store that cannot hold a key (the `null` store, an unreachable Memcached) turns
-  off this and the outage wait: every miss reads, and a failing database is tried and reported on
-  every view.
+- Any answer but WordPress's posts JSON is a failure: a connection error or timeout, a status other
+  than `200`, a redirect, an id list over 1 MB, a body that is not `application/json` of the
+  expected shape (a proxy's fallback page, a challenge, a plugin's refusal). It is reported to the
+  exception handler and the blog is left alone for 5 minutes. A post that is gone since the id list was read is skipped and
+  cached as gone, not a failure.
+- One request at a time reads the blog; the others skip uncached posts instead of queueing on a
+  dead host. A store that cannot hold a key (the `null` store, an unreachable Memcached) turns off
+  this and the outage wait: every miss reads, and a failing blog is tried and reported on every view.
 - Posts are cached as arrays, so `cache.serializable_classes` set to `false` works.
 
 ## Testing
@@ -128,7 +132,24 @@ $this->mock(WordPressPosts::class)
     ->andReturn(new Post('A title', '<p>A body.</p>'));
 ```
 
-The mock reaches `<x-wordpress-posts::post />` too.
+The mock reaches `<x-wordpress-posts::post />` too. To test through the package instead, fake the
+blog's two answers:
+
+```php
+config(['wordpress-posts.url' => 'https://blog.test']);
+
+Http::fake([
+    'blog.test/?rest_route=*&per_page=*' => Http::response(
+        [['id' => 1, 'content' => ['protected' => false]]],
+        headers: ['X-WP-TotalPages' => '1'],
+    ),
+    'blog.test/?rest_route=*&include=1&*' => Http::response(
+        [['id' => 1, 'title' => ['rendered' => 'A title'], 'content' => ['rendered' => '<p>A body.</p>', 'protected' => false]]],
+    ),
+]);
+```
+
+With `WORDPRESS_POSTS_URL` blank in the test environment, nothing is fetched.
 
 ## API
 
@@ -141,6 +162,24 @@ The mock reaches `<x-wordpress-posts::post />` too.
 | `wordpress-posts-config`, `wordpress-posts-views` | The `vendor:publish` tags. |
 
 ## Upgrading
+
+### From 2.0
+
+The package reads the blog's REST API instead of its database.
+
+- Require `^3.0`.
+- Set `WORDPRESS_POSTS_URL` to the blog's public base URL once the blog passes the
+  [Install](#install) check. Until then leave it blank: no post is shown.
+- A published `config/wordpress-posts.php`: replace the `connection` key with
+  `'url' => env('WORDPRESS_POSTS_URL'),`.
+- Remove the `blog` connection from `config/database.php` and `BLOG_DB_*` and
+  `WORDPRESS_POSTS_CONNECTION` from the environment if only this package used them. The blog's
+  database user and any port opened for the app are no longer needed.
+- Tests that seeded a blog table: mock `WordPressPosts` or fake the HTTP answers ([Testing](#testing)).
+- Failures are reported as `Illuminate\Http\Client\ConnectionException` or `UnexpectedValueException`,
+  no longer as database exceptions.
+- Cached ids and posts carry over and keep 2.x's reduction until they expire; forget the
+  [cache keys](#caching-and-outages) to apply 3.0's now.
 
 ### From 1.2
 
@@ -161,7 +200,7 @@ Nothing to change.
 
 ## Development
 
-`composer check` runs Pint (`--test`), PHPStan, then PHPUnit on SQLite in memory.
+`composer check` runs Pint (`--test`), PHPStan, then PHPUnit with the blog faked through `Http::fake()`.
 
 ## Licence
 

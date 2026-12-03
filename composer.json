@@ -1,11 +1,12 @@
 {
     "name": "ismailnakkar/laravel-wordpress-posts",
-    "description": "Draw a random published post from a WordPress database, cached, outage-tolerant and reduced to safe formatting HTML, in Laravel.",
+    "description": "Draw a random published post from a WordPress blog's REST API, cached, outage-tolerant and reduced to safe formatting HTML, in Laravel.",
     "keywords": [
         "laravel",
         "wordpress",
         "blog",
         "posts",
+        "rest-api",
         "sanitize"
     ],
     "homepage": "https://github.com/ismailnakkar/laravel-wordpress-posts",

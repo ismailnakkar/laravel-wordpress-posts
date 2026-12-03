@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace WordPressPosts\Tests;
 
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
 
 final class ContentTest extends TestCase
 {
@@ -53,74 +54,47 @@ final class ContentTest extends TestCase
         $this->assertSame($content, $this->contentOf($content));
     }
 
-    public function test_bare_newlines_become_breaks_and_comments_vanish(): void
+    public function test_newlines_are_whitespace_and_rendered_breaks_stay_single(): void
     {
-        $this->assertSame("One<br />\nTwo", $this->contentOf("<!-- wp:paragraph -->One\nTwo<!-- /wp:paragraph -->"));
+        // WordPress has already turned a classic post's newlines into paragraphs and `<br />`.
+        $this->assertSame(
+            "<p>One<br>\nTwo</p>\n\n<p>Three</p>",
+            $this->contentOf("<p>One<br />\nTwo</p>\n\n<p>Three<!-- more --></p>"),
+        );
     }
 
-    public function test_the_newlines_around_block_markup_are_layout_not_breaks(): void
+    public function test_rendered_embeds_captions_and_galleries_leave_only_their_text(): void
     {
-        $content = $this->contentOf("<!-- wp:paragraph -->\n<p>First.</p>\n<!-- /wp:paragraph -->\n\n"
-            . "<!-- wp:list -->\n<ul class=\"wp-block-list\"><!-- wp:list-item -->\n<li>One</li>\n<!-- /wp:list-item -->\n\n"
-            . "<!-- wp:list-item -->\n<li>Two</li>\n<!-- /wp:list-item --></ul>\n<!-- /wp:list -->\n\n"
-            . "<!-- wp:paragraph -->\n<p>Last.</p>\n<!-- /wp:paragraph -->");
-
-        $this->assertStringNotContainsString('<br', $content);
-        $this->assertSame('<p>First.</p><ul><li>One</li><li>Two</li></ul><p>Last.</p>', preg_replace('/\s+/', '', $content));
-    }
-
-    public function test_inline_newlines_still_break(): void
-    {
-        $this->assertSame("<strong>a</strong><br />\n<em>b</em>\n<p>c</p>", $this->contentOf("<strong>a</strong>\n<em>b</em>\n<p>c</p>"));
-    }
-
-    public function test_blocks_omitted_from_published_content_are_left_out(): void
-    {
-        $hidden = '{"metadata":{"blockVisibility":false}}';
-
-        $this->assertSame('<p>Shown.</p><p>Also shown.</p>', $this->contentOf(
-            "<!-- wp:latest-posts {$hidden} /-->"
-            . "<!-- wp:paragraph {$hidden} --><p>Hidden first.</p><!-- /wp:paragraph -->"
-            . '<!-- wp:paragraph --><p>Shown.</p><!-- /wp:paragraph -->'
-            . "<!-- wp:group {$hidden} --><div>"
-            . '<!-- wp:group --><div><p>Hidden inside.</p></div><!-- /wp:group -->'
-            . "<!-- wp:paragraph {$hidden} --><p>Hidden twice.</p><!-- /wp:paragraph -->"
-            . '<p>Hidden last.</p></div><!-- /wp:group -->'
-            . '<!-- wp:paragraph --><p>Also shown.</p><!-- /wp:paragraph -->'
-            . "<!-- wp:paragraph {$hidden} --><p>Never closed.</p>",
-        ));
-    }
-
-    public function test_blocks_are_read_as_wordpress_parses_them(): void
-    {
-        $this->assertSame('<p>A</p><p>B</p><p>C</p>', $this->contentOf(
-            // Decoded, not matched as text: spaced JSON hides, a key outside `metadata` does not.
-            '<!-- wp:paragraph {"metadata":{"blockVisibility": false}} --><p>Spaced.</p><!-- /wp:paragraph -->'
-            . '<!-- wp:paragraph {"blockVisibility":false} --><p>A</p><!-- /wp:paragraph -->'
-            // A raw `<` in a child's JSON, and a comment WordPress does not read as a delimiter.
-            . '<!-- wp:group {"metadata":{"blockVisibility":false}} --><div>'
-            . '<!-- wp:heading {"content":"<em>x</em>"} --><h2>Hidden.</h2><!-- /wp:heading -->'
-            . '<!-- /wp:a/b/c --><p>Still hidden.</p></div><!-- /wp:group -->'
-            // A closer with nothing open ends parsing.
-            . '<p>B</p><!-- /wp:paragraph -->'
-            . '<!-- wp:paragraph {"metadata":{"blockVisibility":false}} --><p>C</p><!-- /wp:paragraph -->',
-        ));
-    }
-
-    public function test_core_shortcodes_are_stripped_to_their_text(): void
-    {
-        $this->assertSame('<p>Look:</p>My cat.[gallery-note]', $this->contentOf(
-            '<p>Look:</p>[caption id="attachment_1" width="300"]<img src="cat.jpg">My cat.[/caption][gallery ids="1,2"][gallery-note]',
+        $this->assertSame('<p>Look:</p>My cat.', $this->contentOf(
+            '<p>Look:</p><figure class="wp-caption"><img src="cat.jpg" srcset="cat-300.jpg 300w" loading="lazy">'
+            . '<figcaption class="wp-caption-text">My cat.</figcaption></figure>'
+            . '<figure class="wp-block-embed is-type-video"><div class="wp-block-embed__wrapper">'
+            . '<iframe src="https://www.youtube.com/embed/x" allowfullscreen></iframe></div></figure>'
+            . '<figure class="wp-block-gallery"><figure class="wp-block-image"><img src="a.jpg"></figure></figure>',
         ));
     }
 
     public function test_a_post_too_large_to_reduce_is_left_out(): void
     {
         $this->withBlog();
-        $id = $this->seedPost(['post_content' => str_repeat('a', 200_001)]);
+        $id = $this->publish(['content' => str_repeat('a', 200_001)]);
 
         $this->assertNull($this->posts()->random());
         $this->assertFalse(Cache::get('wordpress-posts:post:' . $id), 'Cached as gone, so it is not read again.');
+    }
+
+    public function test_an_answer_over_a_megabyte_is_never_read(): void
+    {
+        config(['wordpress-posts.url' => self::URL]);
+        $post = ['id' => 1, 'title' => ['rendered' => 'A title'], 'content' => ['rendered' => '<p>Body.</p>', 'protected' => false]];
+        Http::fake([
+            '*per_page=*' => Http::response([['id' => 1, 'content' => ['protected' => false]]], headers: ['X-WP-TotalPages' => '1']),
+            // A short post the size cap alone refuses: padding JSON allows, as a hostile blog could send.
+            '*include=1&*' => Http::response('[' . json_encode($post) . str_repeat(' ', 1_000_000) . ']', headers: ['Content-Type' => 'application/json']),
+        ]);
+
+        $this->assertNull($this->posts()->random());
+        $this->assertFalse(Cache::get('wordpress-posts:post:1'), 'Cached as gone, like a post over the size limit.');
     }
 
     public function test_a_post_at_the_size_limit_is_kept(): void
@@ -131,7 +105,7 @@ final class ContentTest extends TestCase
     public function test_a_post_with_no_text_left_is_left_out(): void
     {
         $this->withBlog();
-        $id = $this->seedPost(['post_content' => "[gallery ids=\"1,2\"]<img src=\"a.jpg\">\n\n&nbsp;"]);
+        $id = $this->publish(['content' => "<figure class=\"wp-block-image\"><img src=\"a.jpg\"></figure>\n\n<p>&nbsp;</p>"]);
 
         $this->assertNull($this->posts()->random());
         $this->assertFalse(Cache::get('wordpress-posts:post:' . $id), 'Cached as gone, not failed.');
@@ -165,15 +139,15 @@ final class ContentTest extends TestCase
     public function test_the_title_is_decoded_to_plain_text(): void
     {
         $this->withBlog();
-        $this->seedPost(['post_title' => '<em> Fish &amp; Chips,<br>1<2 </em>']);
+        $this->publish(['title' => '<em> Fish &#038; Chips &#8217;n&#8217; peas,<br>1<2 </em>']);
 
-        $this->assertSame('Fish & Chips, 1<2', $this->posts()->random()?->title);
+        $this->assertSame('Fish & Chips ’n’ peas, 1<2', $this->posts()->random()?->title);
     }
 
-    private function contentOf(string $postContent): string
+    private function contentOf(string $rendered): string
     {
         $this->withBlog();
-        $this->seedPost(['post_content' => $postContent]);
+        $this->publish(['content' => $rendered]);
 
         $post = $this->posts()->random();
         $this->assertNotNull($post);
