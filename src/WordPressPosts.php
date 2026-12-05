@@ -41,7 +41,7 @@ class WordPressPosts
     /** Stable, so a Cloudflare or WAF rule can let the requests through. */
     private const string USER_AGENT = 'laravel-wordpress-posts';
 
-    /** The fields each call asks for. One fixed query per call, so a caching proxy shares the answer. */
+    /** One fixed query per call, so a caching proxy shares the answer. */
     private const string LIST_FIELDS = 'id,content.protected';
 
     private const string POST_FIELDS = 'id,title.rendered,content.rendered,content.protected';
@@ -66,6 +66,9 @@ class WordPressPosts
 
     /** Dropped whole: their text is code, not prose. */
     private const array DROPPED = ['script', 'style', 'template'];
+
+    /** Formatting only: `div`, table parts, form controls and raw-text elements can break the page around the post. */
+    private const array TAGS = ['p', 'h2', 'h3', 'strong', 'em', 's', 'del', 'sup', 'sub', 'blockquote', 'ul', 'ol', 'li'];
 
     public function __construct(
         private readonly Http $http,
@@ -189,11 +192,20 @@ class WordPressPosts
 
         $content = $this->content($rendered);
 
-        // Images and embeds alone leave no text to show. `\S` skips `&nbsp;` too.
-        return preg_match('/\S/u', strip_tags($content)) !== 1 ? false : [
+        if (! $this->hasText($content)) {
+            return false;
+        }
+
+        return [
             'title'   => $this->title($title),
             'content' => $content,
         ];
+    }
+
+    /** Images and embeds alone leave no text to show. `\S` skips `&nbsp;` too. */
+    private function hasText(string $content): bool
+    {
+        return preg_match('/\S/u', strip_tags($content)) === 1;
     }
 
     /** @param array<string, int|string> $query */
@@ -279,12 +291,12 @@ class WordPressPosts
         return $value;
     }
 
-    /** Printed unescaped: only the configured tags leave here, without attributes. */
+    /** Printed unescaped: only TAGS and `br` leave here, without attributes. */
     private function content(string $rendered): string
     {
         $body = $this->body($rendered);
 
-        return $body === null ? '' : $this->formatting($body, (array)$this->config->get('wordpress-posts.tags'));
+        return $body === null ? '' : $this->formatting($body);
     }
 
     /** WordPress renders the title as HTML: `&` comes as `&#038;`, quotes as `&#8217;`. */
@@ -307,10 +319,8 @@ class WordPressPosts
     /**
      * Text stays text and whitespace stays whitespace: WordPress has already turned the post's newlines into `<p>`
      * and `<br />`.
-     *
-     * @param  array<int, string>  $tags
      */
-    private function formatting(HTMLElement $parent, array $tags, int $depth = 0): string
+    private function formatting(HTMLElement $parent, int $depth = 0): string
     {
         $html = '';
 
@@ -320,12 +330,12 @@ class WordPressPosts
             } elseif ($node instanceof HTMLElement && $depth < self::MAX_DEPTH && ! in_array($node->localName, self::DROPPED, true)) {
                 // HTMLElement is the HTML namespace only: SVG and MathML are dropped whole.
                 $tag = $node->localName;
-                $inner = $this->formatting($node, $tags, $depth + 1);
+                $inner = $this->formatting($node, $depth + 1);
 
                 $html .= match (true) {
-                    $tag === 'br'               => '<br>',
-                    in_array($tag, $tags, true) => "<{$tag}>{$inner}</{$tag}>",
-                    default                     => $inner,
+                    $tag === 'br'                    => '<br>',
+                    in_array($tag, self::TAGS, true) => "<{$tag}>{$inner}</{$tag}>",
+                    default                          => $inner,
                 };
             }
         }

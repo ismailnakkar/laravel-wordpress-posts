@@ -35,14 +35,9 @@ curl -sI 'https://blog.example.com/?rest_route=/wp/v2/posts&per_page=1&_fields=i
 
 ## Configuration
 
-| Key    | Default   | Purpose                                                              |
-|--------|-----------|----------------------------------------------------------------------|
-| `url`  | blank     | `WORDPRESS_POSTS_URL`, the blog's public base URL. Blank: no blog.   |
-| `tags` | see below | Elements kept from the rendered post.                                |
-
-`tags` defaults to `p`, `h2`, `h3`, `strong`, `em`, `s`, `del`, `sup`, `sub`, `blockquote`, `ul`,
-`ol` and `li`. List formatting elements only: `div`, table parts, form controls and raw-text
-elements such as `textarea` can break the page around the post.
+| Key   | Default | Purpose                                                            |
+|-------|---------|--------------------------------------------------------------------|
+| `url` | blank   | `WORDPRESS_POSTS_URL`, the blog's public base URL. Blank: no blog. |
 
 Each request has a 2-second connect and 3-second total timeout, does not follow redirects and is
 not retried.
@@ -87,10 +82,10 @@ WordPress renders the post as on the blog: shortcodes and blocks run, embeds exp
 to *Omit from published content* are left out. The package then reduces that HTML:
 
 - `title` is plain text, decoded from WordPress's HTML (`Fish &#038; Chips`). Escape it.
-- `content` is safe to echo unescaped: only the configured `tags` and `br`, without attributes.
-  Other elements, such as images, figures, links and embeds, are unwrapped to their text; `script`,
-  `style`, `template`, SVG and MathML are dropped whole. A block hidden only on some screen sizes
-  shows on all of them.
+- `content` is safe to echo unescaped: only `p`, `h2`, `h3`, `strong`, `em`, `s`, `del`, `sup`,
+  `sub`, `blockquote`, `ul`, `ol`, `li` and `br`, without attributes. Other elements, such as
+  images, figures, links and embeds, are unwrapped to their text; `script`, `style`, `template`,
+  SVG and MathML are dropped whole. A block hidden only on some screen sizes shows on all of them.
 - Password-protected posts are never drawn.
 - A post whose rendered content is over 200 KB, or whose answer is over 1 MB, or has no text left,
   is never shown, and elements nested more than 64 deep are dropped. The posts are fetched
@@ -98,8 +93,8 @@ to *Omit from published content* are left out. The package then reduces that HTM
 
 ## Caching and outages
 
-- The id list and each drawn post stay cached for 30 days. New, edited or deleted posts and `tags`
-  changes show when the cache expires. To apply one now:
+- The id list and each drawn post stay cached for 30 days. New, edited or deleted posts show when
+  the cache expires. To apply one now:
 
   ```php
   Cache::forget('wordpress-posts:post:' . $id); // the post
@@ -162,6 +157,15 @@ With `WORDPRESS_POSTS_URL` blank in the test environment, nothing is fetched.
 | `wordpress-posts-config`, `wordpress-posts-views` | The `vendor:publish` tags. |
 
 ## Upgrading
+
+### From 3.0
+
+The `tags` config key is gone. The package keeps 3.0's default tag list.
+
+- Require `^4.0`.
+- A published `config/wordpress-posts.php`: delete the `tags` key, or the whole file if `url` is
+  left at `env('WORDPRESS_POSTS_URL')`. A `tags` value is ignored now, so a list other than the
+  default no longer applies.
 
 ### From 2.0
 

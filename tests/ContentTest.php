@@ -33,18 +33,16 @@ final class ContentTest extends TestCase
         ));
     }
 
-    public function test_code_carrying_elements_are_dropped_whatever_the_tag_list_says(): void
+    public function test_code_carrying_elements_are_dropped_whole(): void
     {
-        config(['wordpress-posts.tags' => ['p', 'script', 'style', 'template']]);
-
         $this->assertSame('<p>Kept</p>', $this->contentOf('<p>Kept</p><script>alert(1)</script><style>p{}</style><template><p>x</p></template>'));
     }
 
-    public function test_the_tag_list_is_configurable(): void
+    public function test_headings_lists_and_emphasis_keep_their_markup(): void
     {
-        config(['wordpress-posts.tags' => ['p']]);
+        $content = '<h2>Two</h2><h3>Three</h3><p><strong>Bold</strong> <em>stressed</em></p><ul><li>a</li></ul><ol><li>b</li></ol>';
 
-        $this->assertSame('<p>Plain bold</p>', $this->contentOf('<p>Plain <strong>bold</strong></p>'));
+        $this->assertSame($content, $this->contentOf($content));
     }
 
     public function test_edits_quotes_and_super_and_subscripts_keep_their_markup(): void
